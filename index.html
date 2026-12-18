@@ -1,272 +1,339 @@
 <!DOCTYPE html>
 <html lang="th">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Webcam Repair v4 (PC & Mobile)</title>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: #111; color: #eee; font-family: system-ui, sans-serif;
-    height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
-  }
-  #stage {
-    flex: 1; position: relative; display: flex; align-items: center;
-    justify-content: center; overflow: hidden; background: #000;
-  }
-  video {
-    max-width: 100%; max-height: 100%; object-fit: contain;
-    transition: transform 0.2s ease; transform-origin: center center;
-  }
-  #toolbar {
-    display: flex; gap: 6px; padding: 8px 10px; background: #1e1e1e;
-    border-top: 1px solid #333; overflow-x: auto; white-space: nowrap;
-    align-items: center; -webkit-overflow-scrolling: touch;
-  }
-  button, select {
-    background: #333; color: #fff; border: 1px solid #555;
-    padding: 8px 12px; border-radius: 6px; font-size: 13px; cursor: pointer;
-    flex-shrink: 0;
-  }
-  button:hover { background: #444; }
-  button.active { background: #0066cc; border-color: #3399ff; }
-  button.rec { background: #cc2222; border-color: #ff4444; }
-  #ocrResult {
-    position: absolute; top: 10px; left: 10px; right: 10px;
-    background: rgba(0,0,0,0.8); color: #0f0; padding: 8px 12px;
-    border-radius: 6px; font-family: monospace; font-size: 13px;
-    display: none; white-space: pre-wrap; max-height: 30%; overflow-y: auto;
-    border: 1px solid #0f0; z-index: 10;
-  }
-  #status {
-    font-size: 12px; color: #aaa; margin-left: auto; flex-shrink: 0; padding-left: 8px;
-  }
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>P2P Video & Chat (Auto-Hide QR + Draggable)</title>
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: sans-serif; background: #121212; color: #fff; padding: 12px; max-width: 650px; margin: auto; min-height: 100vh; }
+    .card { background: #1e1e1e; padding: 12px; border-radius: 8px; margin-bottom: 12px; text-align: center; }
+    button { padding: 8px 12px; border: none; border-radius: 6px; font-size: 13px; font-weight: bold; cursor: pointer; margin: 3px; }
+    .btn-green { background: #00c853; color: #000; }
+    .btn-blue { background: #2979ff; color: #fff; }
+    .btn-orange { background: #ff9100; color: #000; }
+    .btn-red { background: #d50000; color: #fff; }
+    .btn-gray { background: #424242; color: #fff; }
+    .hidden { display: none !important; }
+
+    #qrcode { background: #fff; padding: 12px; display: inline-block; border-radius: 8px; margin: 8px 0; }
+    #reader { width: 100%; max-width: 300px; margin: 8px auto; }
+    #status { color: #ffca28; font-size: 14px; margin: 6px 0; }
+    #linkBox { font-size: 11px; color: #90caf9; word-break: break-all; margin-bottom: 8px; }
+
+    /* กล่องวิดีโอคู่สนทนา แบบลากได้ + ขยายได้ */
+    #remoteWrap {
+      position: relative;
+      width: 100%;
+      max-width: 360px;
+      margin: 0 auto;
+      background: #000;
+      border-radius: 8px;
+      border: 2px solid #00c853;
+      overflow: hidden;
+      touch-action: none; /* ป้องกันหน้าจอเลื่อนตอนใช้นิ้วลาก */
+      z-index: 100;
+    }
+    #remoteWrap.floating {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      width: 240px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.8);
+    }
+    #remoteWrap.maximized {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) !important;
+      width: 94vw !important;
+      max-width: 94vw !important;
+      height: 75vh;
+      z-index: 999;
+    }
+    .drag-bar {
+      background: #263238;
+      padding: 4px 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      cursor: move;
+      user-select: none;
+    }
+    #remoteVideo { width: 100%; height: calc(100% - 28px); object-fit: cover; display: block; background: #000; }
+    #localVideo { width: 120px; height: 90px; object-fit: cover; background: #000; border-radius: 6px; border: 1px solid #555; margin-top: 8px; }
+
+    #chatLog { height: 140px; overflow-y: auto; background: #0d0d0d; padding: 8px; border-radius: 6px; text-align: left; font-size: 14px; margin-bottom: 8px; }
+    .chat-row { display: flex; gap: 6px; }
+    input[type="text"] { flex: 1; padding: 10px; border-radius: 6px; border: none; font-size: 15px; }
+  </style>
 </head>
 <body>
 
-<div id="stage">
-  <!-- บังคับ playsinline muted เพื่อให้ iOS/Android เล่นได้ไม่จอดำ -->
-  <video id="video" autoplay playsinline muted></video>
-  <div id="ocrResult"></div>
-</div>
+  <!-- แถบสถานะ + ปุ่มคุมหลัก -->
+  <div class="card">
+    <div id="status">กำลังเชื่อมต่อเซิร์ฟเวอร์จับคู่...</div>
+    <div>
+      <button class="btn-gray" id="btnToggleQR" onclick="toggleQR()">ซ่อน QR</button>
+      <button class="btn-blue" id="btnCam" onclick="toggleCam()">ปิดกล้อง</button>
+      <button class="btn-orange" id="btnMic" onclick="toggleMic()">ปิดไมค์</button>
+    </div>
+  </div>
 
-<div id="toolbar">
-  <button id="btnSwitchCam">สลับกล้อง</button>
-  <button id="btnZoomIn">ซูม +</button>
-  <button id="btnZoomOut">ซูม -</button>
-  <button id="btnRotate">หมุน 90°</button>
-  <button id="btnFlip">กลับซ้าย-ขวา</button>
-  <button id="btnOCR">อ่าน IC (OCR)</button>
-  <button id="btnSnap">ถ่ายภาพ</button>
-  <button id="btnRec">เริ่มอัดวิดีโอ</button>
-  <button id="btnFolder">เลือกโฟลเดอร์ (PC)</button>
-  <button id="btnFull">เต็มจอ</button>
-  <span id="status">พร้อม</span>
-</div>
+  <!-- กล่อง QR (ซ่อนอัตโนมัติเมื่อ Connect สำเร็จ) -->
+  <div class="card" id="qrPanel">
+    <h4 style="margin:4px 0;">แชร์ QR / ลิงก์ เพื่อคุยกัน</h4>
+    <div id="qrcode"></div>
+    <div id="linkBox"></div>
+    <div>
+      <button class="btn-green" onclick="shareLink()">แชร์ลิงก์ / คัดลอก</button>
+      <button class="btn-orange" onclick="downloadQR()">บันทึกรูป QR</button>
+    </div>
+    <hr style="border-color:#333; margin: 10px 0;">
+    <button class="btn-blue" onclick="startScan()">สแกน QR ของอีกฝั่ง</button>
+    <button class="btn-red" onclick="stopScan()">ปิดตัวสแกน</button>
+    <div id="reader"></div>
+  </div>
 
-<canvas id="canvas" style="display:none;"></canvas>
+  <!-- กล่องวิดีโอคู่สนทนา (ลากได้ / ขยายใหญ่ได้) -->
+  <div id="remoteWrap">
+    <div class="drag-bar" id="dragHandle">
+      <span>⋮⋮ คู่สนทนา (ลากย้ายได้)</span>
+      <div>
+        <button class="btn-gray" style="padding:2px 6px; font-size:11px; margin:0;" onclick="toggleFloat()" id="btnFloat">ลอยตัว</button>
+        <button class="btn-green" style="padding:2px 6px; font-size:11px; margin:0;" onclick="toggleMax()" id="btnMax">ขยายใหญ่</button>
+      </div>
+    </div>
+    <video id="remoteVideo" autoplay playsinline></video>
+  </div>
+
+  <!-- กล้องตัวเอง -->
+  <div style="text-align:center;">
+    <video id="localVideo" autoplay playsinline muted></video>
+  </div>
+
+  <!-- กล่องแชท -->
+  <div class="card" style="margin-top:8px;">
+    <div id="chatLog"></div>
+    <div class="chat-row">
+      <input type="text" id="msgInput" placeholder="พิมพ์ข้อความแชท..." onkeypress="if(event.key==='Enter') sendChat()">
+      <button class="btn-green" onclick="sendChat()">ส่ง</button>
+    </div>
+  </div>
 
 <script>
-const video = document.getElementById('video');
-const canvas = document.getElementById('canvas');
-const ctx = canvas.getContext('2d');
-const statusEl = document.getElementById('status');
-const ocrResult = document.getElementById('ocrResult');
+  let localStream = null;
+  let currentConn = null;
+  let html5QrCode = null;
+  let myShareUrl = '';
+  let camOn = true;
+  let micOn = true;
+  const peer = new Peer();
 
-let stream = null;
-let currentFacing = 'environment'; // มือถือเริ่มที่กล้องหลัง
-let zoom = 1;
-let rotation = 0;
-let flipH = 1;
-let dirHandle = null;
-let mediaRecorder = null;
-let recordedChunks = [];
-let isRecording = false;
+  const urlParams = new URLSearchParams(window.location.search);
+  const autoCallId = urlParams.get('call');
 
-const supportsDirPicker = 'showDirectoryPicker' in window;
-if (!supportsDirPicker) {
-  document.getElementById('btnFolder').style.display = 'none'; // ซ่อนปุ่มเลือกโฟลเดอร์บนมือถือ
-}
-
-function setStatus(msg) { statusEl.textContent = msg; }
-
-function updateTransform() {
-  video.style.transform = `scale(${zoom * flipH}, ${zoom}) rotate(${rotation}deg)`;
-}
-
-async function startCamera() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    alert('เบราว์เซอร์บล็อกกล้อง (ต้องเปิดผ่าน https:// หรือ localhost)');
-    setStatus('HTTPS Required');
-    return;
-  }
-  if (stream) {
-    stream.getTracks().forEach(t => t.stop());
-  }
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: currentFacing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-      audio: false
+  // 1. เปิดกล้องและไมค์
+  const mediaPromise = navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+    .then(stream => {
+      localStream = stream;
+      document.getElementById('localVideo').srcObject = stream;
+    })
+    .catch(err => {
+      alert('เปิดกล้อง/ไมค์ไม่ได้: ' + err);
     });
-    video.srcObject = stream;
-    await video.play();
-    setStatus('กล้องทำงาน');
-  } catch (err) {
-    alert('เปิดกล้องไม่สำเร็จ: ' + err.message);
-    setStatus('เปิดกล้องไม่ได้');
-  }
-}
 
-// ฟังก์ชันเซฟไฟล์อัจฉริยะ: PC เซฟเข้าโฟลเดอร์ / มือถือดาวน์โหลดปกติ
-async function saveBlob(blob, filename) {
-  if (supportsDirPicker && dirHandle) {
-    try {
-      const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
-      const writable = await fileHandle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      setStatus(`เซฟแล้ว: ${filename}`);
-      return;
-    } catch (e) {
-      console.warn('Folder save failed, fallback to download', e);
+  // 2. เมื่อได้ ID จาก PeerJS -> สร้าง URL & QR
+  peer.on('open', id => {
+    const baseUrl = window.location.origin + window.location.pathname;
+    myShareUrl = `${baseUrl}?call=${encodeURIComponent(id)}`;
+    document.getElementById('linkBox').innerText = myShareUrl;
+    document.getElementById('qrcode').innerHTML = '';
+    new QRCode(document.getElementById('qrcode'), { text: myShareUrl, width: 170, height: 170 });
+
+    if (autoCallId) {
+      document.getElementById('status').innerText = 'พบลิงก์โทรเข้า กำลังเชื่อมต่อ...';
+      mediaPromise.then(() => connectToPeer(autoCallId));
+    } else {
+      document.getElementById('status').innerText = 'พร้อมใช้งาน: แชร์ QR/ลิงก์ หรือสแกนอีกฝั่ง';
+    }
+  });
+
+  // 3. ฝั่งรับสาย
+  peer.on('call', call => {
+    mediaPromise.then(() => {
+      call.answer(localStream);
+      call.on('stream', remoteStream => {
+        document.getElementById('remoteVideo').srcObject = remoteStream;
+        onConnectedUI();
+      });
+    });
+  });
+
+  // 4. ฝั่งรับแชท
+  peer.on('connection', conn => {
+    currentConn = conn;
+    setupChatEvents(conn);
+  });
+
+  // ฟังก์ชันซ่อน QR อัตโนมัติเมื่อเชื่อมต่อสำเร็จ
+  function onConnectedUI() {
+    document.getElementById('status').innerText = 'เชื่อมต่อสำเร็จ (กำลังสนทนา)';
+    document.getElementById('qrPanel').classList.add('hidden');
+    document.getElementById('btnToggleQR').innerText = 'แสดง QR';
+  }
+
+  function toggleQR() {
+    const panel = document.getElementById('qrPanel');
+    const isHidden = panel.classList.toggle('hidden');
+    document.getElementById('btnToggleQR').innerText = isHidden ? 'แสดง QR' : 'ซ่อน QR';
+  }
+
+  // เปิด/ปิดกล้อง
+  function toggleCam() {
+    if (!localStream) return;
+    camOn = !camOn;
+    localStream.getVideoTracks().forEach(t => t.enabled = camOn);
+    const btn = document.getElementById('btnCam');
+    btn.innerText = camOn ? 'ปิดกล้อง' : 'เปิดกล้อง';
+    btn.className = camOn ? 'btn-blue' : 'btn-red';
+  }
+
+  // เปิด/ปิดไมค์
+  function toggleMic() {
+    if (!localStream) return;
+    micOn = !micOn;
+    localStream.getAudioTracks().forEach(t => t.enabled = micOn);
+    const btn = document.getElementById('btnMic');
+    btn.innerText = micOn ? 'ปิดไมค์' : 'เปิดไมค์';
+    btn.className = micOn ? 'btn-orange' : 'btn-red';
+  }
+
+  // แชร์ลิงก์
+  function shareLink() {
+    if (!myShareUrl) return;
+    if (navigator.share) {
+      navigator.share({ title: 'โทร/แชท P2P', text: 'กดลิงก์เพื่อคุยกันทันที', url: myShareUrl }).catch(() => {});
+    } else {
+      navigator.clipboard.writeText(myShareUrl).then(() => alert('คัดลอกลิงก์แล้ว'));
     }
   }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  setStatus(`ดาวน์โหลด: ${filename}`);
-}
 
-function drawTransformedFrame() {
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
-  const isSide = (rotation % 180 !== 0);
-  canvas.width = isSide ? vh : vw;
-  canvas.height = isSide ? vw : vh;
+  // เซฟรูป QR
+  function downloadQR() {
+    const qrDiv = document.getElementById('qrcode');
+    const canvas = qrDiv.querySelector('canvas');
+    const img = qrDiv.querySelector('img');
+    const dataUrl = canvas ? canvas.toDataURL('image/png') : (img ? img.src : null);
+    if (!dataUrl) return;
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = 'qr-call.png';
+    a.click();
+  }
 
-  ctx.save();
-  ctx.translate(canvas.width / 2, canvas.height / 2);
-  ctx.rotate((rotation * Math.PI) / 180);
-  ctx.scale(flipH, 1);
-  ctx.drawImage(video, -vw / 2, -vh / 2, vw, vh);
-  ctx.restore();
-}
+  // สแกน QR
+  function startScan() {
+    html5QrCode = new Html5Qrcode("reader");
+    html5QrCode.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 200, height: 200 } },
+      decodedText => {
+        stopScan();
+        let targetId = decodedText;
+        try {
+          const u = new URL(decodedText);
+          if (u.searchParams.has('call')) targetId = u.searchParams.get('call');
+        } catch (e) {}
+        connectToPeer(targetId);
+      },
+      () => {}
+    ).catch(err => alert('เปิดกล้องสแกนไม่ได้: ' + err));
+  }
 
-function getBestMimeType() {
-  const types = [
-    'video/mp4;codecs=avc1,mp4a.40.2',
-    'video/mp4',
-    'video/webm;codecs=h264,opus',
-    'video/webm;codecs=vp9,opus',
-    'video/webm'
-  ];
-  return types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
-}
+  function stopScan() {
+    if (html5QrCode) html5QrCode.stop().then(() => html5QrCode.clear()).catch(() => {});
+  }
 
-// --- ปุ่มควบคุม ---
-document.getElementById('btnSwitchCam').onclick = () => {
-  currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
-  startCamera();
-};
-document.getElementById('btnZoomIn').onclick = () => { zoom = Math.min(zoom + 0.25, 5); updateTransform(); };
-document.getElementById('btnZoomOut').onclick = () => { zoom = Math.max(zoom - 0.25, 1); updateTransform(); };
-document.getElementById('btnRotate').onclick = () => { rotation = (rotation + 90) % 360; updateTransform(); };
-document.getElementById('btnFlip').onclick = () => { flipH *= -1; updateTransform(); };
-
-document.getElementById('btnFolder').onclick = async () => {
-  try {
-    dirHandle = await window.showDirectoryPicker();
-    setStatus('เลือกโฟลเดอร์แล้ว');
-  } catch (e) {}
-};
-
-document.getElementById('btnSnap').onclick = () => {
-  if (!video.videoWidth) return;
-  drawTransformedFrame();
-  canvas.toBlob(blob => {
-    saveBlob(blob, `snap_${Date.now()}.png`);
-  }, 'image/png');
-};
-
-document.getElementById('btnRec').onclick = () => {
-  const btn = document.getElementById('btnRec');
-  if (!isRecording) {
-    if (!stream) return;
-    const mimeType = getBestMimeType();
-    const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
-    recordedChunks = [];
-    try {
-      mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 2500000 } : undefined);
-    } catch (e) {
-      mediaRecorder = new MediaRecorder(stream);
+  // เชื่อมต่อปลายทาง
+  function connectToPeer(targetId) {
+    document.getElementById('status').innerText = 'กำลังเชื่อมต่อ...';
+    currentConn = peer.connect(targetId);
+    setupChatEvents(currentConn);
+    if (localStream) {
+      const call = peer.call(targetId, localStream);
+      call.on('stream', remoteStream => {
+        document.getElementById('remoteVideo').srcObject = remoteStream;
+        onConnectedUI();
+      });
     }
-    mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
-    mediaRecorder.onstop = () => {
-      const blob = new Blob(recordedChunks, { type: mimeType || 'video/webm' });
-      saveBlob(blob, `rec_${Date.now()}.${ext}`);
-    };
-    mediaRecorder.start();
-    isRecording = true;
-    btn.textContent = 'หยุดอัด';
-    btn.classList.add('rec');
-    setStatus(`กำลังอัด (.${ext})...`);
-  } else {
-    mediaRecorder.stop();
-    isRecording = false;
-    btn.textContent = 'เริ่มอัดวิดีโอ';
-    btn.classList.remove('rec');
   }
-};
 
-// OCR แบบ Grayscale + High Contrast
-document.getElementById('btnOCR').onclick = async () => {
-  if (!video.videoWidth) return;
-  setStatus('กำลังอ่าน OCR...');
-  ocrResult.style.display = 'block';
-  ocrResult.textContent = 'กำลังประมวลผล...';
-
-  drawTransformedFrame();
-  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const d = imgData.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const gray = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
-    const contrast = gray > 128 ? 255 : 0; // ขาวดำตัดขอบชัดขึ้น
-    d[i] = d[i+1] = d[i+2] = contrast;
+  function setupChatEvents(conn) {
+    conn.on('open', () => {
+      addLog('ระบบ', 'เชื่อมต่อแชทสำเร็จ');
+      onConnectedUI();
+    });
+    conn.on('data', data => addLog('อีกฝั่ง', data));
   }
-  ctx.putImageData(imgData, 0, 0);
 
-  try {
-    const { data: { text } } = await Tesseract.recognize(canvas, 'eng');
-    ocrResult.textContent = text.trim() || '(ไม่พบข้อความ)';
-    setStatus('OCR เสร็จสิ้น');
-  } catch (e) {
-    ocrResult.textContent = 'OCR Error: ' + e.message;
-    setStatus('OCR ล้มเหลว');
+  function sendChat() {
+    const input = document.getElementById('msgInput');
+    const msg = input.value.trim();
+    if (!msg || !currentConn) return;
+    currentConn.send(msg);
+    addLog('ฉัน', msg);
+    input.value = '';
   }
-};
 
-ocrResult.onclick = () => { ocrResult.style.display = 'none'; };
-
-document.getElementById('btnFull').onclick = () => {
-  if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen?.();
-  } else {
-    document.exitFullscreen?.();
+  function addLog(sender, text) {
+    const log = document.getElementById('chatLog');
+    log.innerHTML += `<div><b>${sender}:</b> ${text}</div>`;
+    log.scrollTop = log.scrollHeight;
   }
-};
 
-document.getElementById('stage').ondblclick = () => {
-  if (document.fullscreenElement) document.exitFullscreen?.();
-};
+  // ระบบลากย้ายกล่องวิดีโอคู่สนทนา (รองรับทั้งเมาส์และทัชสกรีน)
+  const wrap = document.getElementById('remoteWrap');
+  const handle = document.getElementById('dragHandle');
+  let isDragging = false, startX = 0, startY = 0, offsetX = 0, offsetY = 0;
 
-startCamera();
+  function toggleFloat() {
+    wrap.classList.remove('maximized');
+    const isFloat = wrap.classList.toggle('floating');
+    document.getElementById('btnFloat').innerText = isFloat ? 'วางกลับ' : 'ลอยตัว';
+    document.getElementById('btnMax').innerText = 'ขยายใหญ่';
+    if (!isFloat) { offsetX = 0; offsetY = 0; wrap.style.transform = ''; }
+  }
+
+  function toggleMax() {
+    const isMax = wrap.classList.toggle('maximized');
+    document.getElementById('btnMax').innerText = isMax ? 'ย่อลง' : 'ขยายใหญ่';
+    if (!isMax && !wrap.classList.contains('floating')) {
+      offsetX = 0; offsetY = 0; wrap.style.transform = '';
+    }
+  }
+
+  handle.addEventListener('pointerdown', e => {
+    if (e.target.tagName === 'BUTTON' || wrap.classList.contains('maximized')) return;
+    if (!wrap.classList.contains('floating')) toggleFloat();
+    isDragging = true;
+    startX = e.clientX - offsetX;
+    startY = e.clientY - offsetY;
+    handle.setPointerCapture(e.pointerId);
+  });
+
+  handle.addEventListener('pointermove', e => {
+    if (!isDragging) return;
+    offsetX = e.clientX - startX;
+    offsetY = e.clientY - startY;
+    wrap.style.transform = `translate(${offsetX}px, ${offsetY}px)`;
+  });
+
+  handle.addEventListener('pointerup', () => { isDragging = false; });
 </script>
 </body>
 </html>
