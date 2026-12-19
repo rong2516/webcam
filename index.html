@@ -2,209 +2,394 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>P2P Fixed ID & Ringing Call</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>P2P Call (Clean UI + Keep Alive)</title>
   <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode"></script>
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: sans-serif; background: #121212; color: #fff; padding: 14px; text-align: center; }
-    .card { background: #1e1e1e; padding: 14px; border-radius: 10px; max-width: 480px; margin: 0 auto 12px; }
-    input { width: 100%; padding: 10px; border-radius: 6px; border: none; font-size: 16px; margin: 6px 0; text-align: center; }
-    button { padding: 10px 16px; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; cursor: pointer; margin: 4px; }
-    .btn-green { background: #00c853; color: #000; }
-    .btn-blue { background: #2979ff; color: #fff; }
-    .btn-red { background: #d50000; color: #fff; }
+    body { margin: 0; font-family: sans-serif; background: #000; color: #fff; height: 100vh; overflow: hidden; }
     .hidden { display: none !important; }
-    #status { color: #ffca28; font-size: 14px; margin: 6px 0; }
-    .video-box { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
-    video { width: 48%; max-width: 220px; background: #000; border-radius: 8px; border: 1px solid #333; }
 
-    /* ป๊อปอัปสายเข้า */
-    #incomingBox {
+    /* วิดีโอคู่สนทนาเต็มจอ */
+    #remoteWrap {
       position: fixed;
       inset: 0;
-      background: rgba(0,0,0,0.9);
-      z-index: 999;
+      background: #000;
       display: flex;
-      flex-direction: column;
       align-items: center;
       justify-content: center;
+      z-index: 1;
     }
-    .pulse { font-size: 22px; color: #00e676; margin-bottom: 16px; animation: blink 1s infinite; }
-    @keyframes blink { 50% { opacity: 0.4; } }
+    #remoteVideo { width: 100%; height: 100%; object-fit: cover; }
+
+    /* กล้องตัวเอง ลอยมุมล่างขวา ลากได้ */
+    #localWrap {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      width: 110px;
+      height: 150px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px solid #00c853;
+      background: #111;
+      z-index: 20;
+      touch-action: none;
+    }
+    #localVideo { width: 100%; height: 100%; object-fit: cover; }
+
+    /* ปุ่มเมนูมุมบนขวา (แสดงตลอด) */
+    #menuToggleBtn {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 100;
+      background: rgba(30,30,30,0.85);
+      color: #fff;
+      border: 1px solid #555;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    /* แผงเมนูหลัก (ซ่อนอัตโนมัติเมื่อ Connect ติด) */
+    #controlPanel {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(12,12,12,0.92);
+      overflow-y: auto;
+      padding: 60px 14px 24px;
+    }
+    .card {
+      background: #1e1e1e;
+      padding: 12px;
+      border-radius: 10px;
+      margin: 0 auto 12px;
+      max-width: 520px;
+      text-align: center;
+    }
+    button {
+      padding: 9px 12px;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: bold;
+      cursor: pointer;
+      margin: 3px;
+    }
+    .btn-green { background: #00c853; color: #000; }
+    .btn-blue { background: #2979ff; color: #fff; }
+    .btn-orange { background: #ff9100; color: #000; }
+    .btn-red { background: #d50000; color: #fff; }
+    .btn-gray { background: #424242; color: #fff; }
+    .btn-dark { background: #000; color: #fff; border: 1px solid #555; }
+
+    #qrcode { background: #fff; padding: 10px; display: inline-block; border-radius: 8px; margin: 8px 0; }
+    #reader { width: 100%; max-width: 280px; margin: 8px auto; }
+    #status { color: #ffca28; font-size: 14px; margin: 4px 0 8px; }
+    #linkBox { font-size: 11px; color: #90caf9; word-break: break-all; margin-bottom: 6px; }
+
+    #chatLog { height: 140px; overflow-y: auto; background: #0d0d0d; padding: 8px; border-radius: 6px; text-align: left; font-size: 14px; margin-bottom: 8px; }
+    .chat-row { display: flex; gap: 6px; }
+    input[type="text"] { flex: 1; padding: 10px; border-radius: 6px; border: none; font-size: 15px; }
+
+    /* โหมดดับจอดำในเว็บ (คุยต่อได้ เสียงไม่หลุด) */
+    #blackoutScreen {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #222;
+      font-size: 14px;
+      user-select: none;
+    }
   </style>
 </head>
 <body>
 
-  <div class="card">
-    <h3>1. ตั้งชื่อเครื่องนี้ (จำถาวร)</h3>
-    <input type="text" id="myIdInput" placeholder="เช่น shop-main หรือ phone-1">
-    <button class="btn-green" onclick="registerMyId()">เปิดใช้งาน ID นี้</button>
-    <div id="status">กรอกชื่อเครื่อง แล้วกดเปิดใช้งาน</div>
+  <!-- ปุ่มเปิด/ปิดเมนู -->
+  <button id="menuToggleBtn" onclick="toggleMenu()">☰ เมนู</button>
+
+  <!-- วิดีโอคู่สนทนา -->
+  <div id="remoteWrap">
+    <video id="remoteVideo" autoplay playsinline></video>
   </div>
 
-  <div class="card" id="callCard">
-    <h3>2. โทรเรียกเครื่องปลายทาง</h3>
-    <input type="text" id="targetIdInput" placeholder="กรอกชื่อเครื่องที่จะโทรหา เช่น shop-main">
-    <button class="btn-blue" onclick="callTarget()">โทรเรียก (ส่งเสียงเรียก)</button>
-    <button class="btn-red" onclick="hangUp()">วางสาย</button>
+  <!-- วิดีโอตัวเอง (ลากย้ายได้) -->
+  <div id="localWrap">
+    <video id="localVideo" autoplay playsinline muted></video>
   </div>
 
-  <div class="card">
-    <div class="video-box">
-      <video id="localVideo" autoplay playsinline muted></video>
-      <video id="remoteVideo" autoplay playsinline></video>
+  <!-- โหมดหน้าจอมืดประหยัดแบต/คุยเบื้องหลังไม่ให้หลุด -->
+  <div id="blackoutScreen" class="hidden" onclick="exitBlackout()">
+    แตะหน้าจอเพื่อเปิดกลับ (กำลังเชื่อมต่อเสียงอยู่)
+  </div>
+
+  <!-- แผงควบคุม & QR & แชท -->
+  <div id="controlPanel">
+    <div class="card">
+      <div id="status">กำลังเชื่อมต่อเซิร์ฟเวอร์...</div>
+      <div>
+        <button class="btn-blue" id="btnCam" onclick="toggleCam()">ปิดกล้อง</button>
+        <button class="btn-orange" id="btnMic" onclick="toggleMic()">ปิดไมค์</button>
+        <button class="btn-dark" onclick="enterBlackout()">ดับจอดำ (คุยต่อ)</button>
+      </div>
     </div>
-  </div>
 
-  <!-- หน้าจอสายเข้า (มีปุ่มรับ / ปฏิเสธ) -->
-  <div id="incomingBox" class="hidden">
-    <div class="pulse">📞 มีสายเรียกเข้าจาก: <span id="callerName"></span></div>
-    <div>
-      <button class="btn-green" style="font-size:18px; padding:14px 28px;" onclick="answerCall()">รับสาย</button>
-      <button class="btn-red" style="font-size:18px; padding:14px 28px;" onclick="rejectCall()">วางสาย</button>
+    <div class="card" id="qrSection">
+      <div id="qrcode"></div>
+      <div id="linkBox"></div>
+      <div>
+        <button class="btn-green" onclick="shareLink()">แชร์ลิงก์</button>
+        <button class="btn-orange" onclick="downloadQR()">เซฟรูป QR</button>
+        <button class="btn-blue" onclick="startScan()">สแกน QR</button>
+        <button class="btn-red" onclick="stopScan()">ปิดสแกน</button>
+      </div>
+      <div id="reader"></div>
+    </div>
+
+    <div class="card">
+      <div id="chatLog"></div>
+      <div class="chat-row">
+        <input type="text" id="msgInput" placeholder="พิมพ์ข้อความ..." onkeypress="if(event.key==='Enter') sendChat()">
+        <button class="btn-green" onclick="sendChat()">ส่ง</button>
+      </div>
     </div>
   </div>
 
 <script>
-  let peer = null;
   let localStream = null;
-  let currentCall = null;
-  let incomingCall = null;
-  let ringInterval = null;
-  let audioCtx = null;
+  let currentConn = null;
+  let html5QrCode = null;
+  let myShareUrl = '';
+  let camOn = true;
+  let micOn = true;
+  let wakeLock = null;
+  let isConnected = false;
 
-  // โหลด ID ที่เคยตั้งไว้
-  const savedId = localStorage.getItem('fixed_peer_id');
-  if (savedId) {
-    document.getElementById('myIdInput').value = savedId;
+  // สร้าง Peer พร้อม Auto-Reconnect
+  const peer = new Peer({
+    debug: 1
+  });
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const autoCallId = urlParams.get('call');
+
+  // 1. ขอ Wake Lock ป้องกันจอดับเอง
+  async function requestWakeLock() {
+    try {
+      if ('wakeLock' in navigator) {
+        wakeLock = await navigator.wakeLock.request('screen');
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      requestWakeLock();
+      if (peer.disconnected) peer.reconnect();
+    }
+  });
+
+  // 2. เปิดกล้องและไมค์
+  const mediaPromise = navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+    .then(stream => {
+      localStream = stream;
+      document.getElementById('localVideo').srcObject = stream;
+      requestWakeLock();
+    })
+    .catch(err => {
+      alert('เปิดกล้อง/ไมค์ไม่ได้: ' + err);
+    });
+
+  // 3. ได้ ID จาก PeerJS -> สร้าง QR & ลิงก์
+  peer.on('open', id => {
+    const baseUrl = window.location.origin + window.location.pathname;
+    myShareUrl = `${baseUrl}?call=${encodeURIComponent(id)}`;
+    document.getElementById('linkBox').innerText = myShareUrl;
+    document.getElementById('qrcode').innerHTML = '';
+    new QRCode(document.getElementById('qrcode'), { text: myShareUrl, width: 160, height: 160 });
+
+    if (autoCallId) {
+      setStatus('พบลิงก์โทรเข้า กำลังเชื่อมต่อ...');
+      mediaPromise.then(() => connectToPeer(autoCallId));
+    } else {
+      setStatus('พร้อมใช้งาน: แชร์ QR/ลิงก์ หรือสแกนอีกฝั่ง');
+    }
+  });
+
+  // Auto-reconnect เมื่อสัญญาณหลุด
+  peer.on('disconnected', () => {
+    setStatus('สัญญาณแกว่ง กำลังต่อใหม่อัตโนมัติ...');
+    setTimeout(() => {
+      if (!peer.destroyed) peer.reconnect();
+    }, 1500);
+  });
+
+  // 4. ฝั่งรับสาย
+  peer.on('call', call => {
+    mediaPromise.then(() => {
+      call.answer(localStream);
+      call.on('stream', remoteStream => {
+        document.getElementById('remoteVideo').srcObject = remoteStream;
+        onConnected();
+      });
+    });
+  });
+
+  // 5. ฝั่งรับแชท
+  peer.on('connection', conn => {
+    currentConn = conn;
+    setupChatEvents(conn);
+  });
+
+  // เมื่อเชื่อมต่อสำเร็จ -> ซ่อนทั้งหมด เหลือแต่วิดีโอกับปุ่มเมนู
+  function onConnected() {
+    if (isConnected) return;
+    isConnected = true;
+    setStatus('เชื่อมต่อสำเร็จ');
+    document.getElementById('controlPanel').classList.add('hidden');
+    document.getElementById('qrSection').classList.add('hidden');
+    requestWakeLock();
   }
 
-  // สร้างเสียงริงโทนด้วย Web Audio API (ไม่ต้องพึ่งไฟล์ MP3)
-  function startRingtone() {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    stopRingtone();
-    ringInterval = setInterval(() => {
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, audioCtx.currentTime);
-      gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.4);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.4);
-    }, 900);
+  function setStatus(msg) {
+    document.getElementById('status').innerText = msg;
   }
 
-  function stopRingtone() {
-    if (ringInterval) {
-      clearInterval(ringInterval);
-      ringInterval = null;
+  function toggleMenu() {
+    document.getElementById('controlPanel').classList.toggle('hidden');
+  }
+
+  // เปิด/ปิดกล้อง (ไม่ตัดสาย)
+  function toggleCam() {
+    if (!localStream) return;
+    camOn = !camOn;
+    localStream.getVideoTracks().forEach(t => t.enabled = camOn);
+    const btn = document.getElementById('btnCam');
+    btn.innerText = camOn ? 'ปิดกล้อง' : 'เปิดกล้อง';
+    btn.className = camOn ? 'btn-blue' : 'btn-red';
+    document.getElementById('localWrap').style.opacity = camOn ? '1' : '0.2';
+  }
+
+  // เปิด/ปิดไมค์ (ไม่ตัดสาย)
+  function toggleMic() {
+    if (!localStream) return;
+    micOn = !micOn;
+    localStream.getAudioTracks().forEach(t => t.enabled = micOn);
+    const btn = document.getElementById('btnMic');
+    btn.innerText = micOn ? 'ปิดไมค์' : 'เปิดไมค์';
+    btn.className = micOn ? 'btn-orange' : 'btn-red';
+  }
+
+  // โหมดดับจอดำในเว็บ (หลีกเลี่ยงการกดล็อกเครื่องที่ทำให้เบราว์เซอร์ตัดเน็ต)
+  function enterBlackout() {
+    document.getElementById('controlPanel').classList.add('hidden');
+    document.getElementById('blackoutScreen').classList.remove('hidden');
+    requestWakeLock();
+  }
+  function exitBlackout() {
+    document.getElementById('blackoutScreen').classList.add('hidden');
+  }
+
+  function shareLink() {
+    if (!myShareUrl) return;
+    if (navigator.share) {
+      navigator.share({ title: 'P2P Call', text: 'กดลิงก์เพื่อคุยกัน', url: myShareUrl }).catch(() => {});
+    } else {
+      navigator.clipboard.writeText(myShareUrl).then(() => alert('คัดลอกลิงก์แล้ว'));
     }
   }
 
-  // เตรียมกล้อง/ไมค์
-  async function ensureMedia() {
-    if (localStream) return localStream;
-    localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-    document.getElementById('localVideo').srcObject = localStream;
-    return localStream;
+  function downloadQR() {
+    const qrDiv = document.getElementById('qrcode');
+    const canvas = qrDiv.querySelector('canvas');
+    const img = qrDiv.querySelector('img');
+    const dataUrl = canvas ? canvas.toDataURL('image/png') : (img ? img.src : null);
+    if (!dataUrl) return;
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = 'qr-call.png';
+    a.click();
   }
 
-  // 1. ลงทะเบียน ID ถาวรกับ PeerJS
-  async function registerMyId() {
-    const myId = document.getElementById('myIdInput').value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
-    if (!myId) return alert('กรุณาตั้งชื่อภาษาอังกฤษหรือตัวเลขเท่านั้น เช่น shop-1');
-
-    localStorage.setItem('fixed_peer_id', myId);
-    // ปลดล็อกเสียงเบราว์เซอร์เมื่อผู้ใช้กดปุ่ม
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-
-    if (peer) peer.destroy();
-    document.getElementById('status').innerText = 'กำลังออนไลน์ในชื่อ: ' + myId + '...';
-
-    // ใช้ ID ที่เราตั้งเองตรงๆ
-    peer = new Peer(myId);
-
-    peer.on('open', id => {
-      document.getElementById('status').innerText = '✅ ออนไลน์แล้ว! ชื่อเครื่องคุณคือ: ' + id;
-    });
-
-    peer.on('error', err => {
-      document.getElementById('status').innerText = '❌ ผิดพลาด: ' + err.type + ' (ชื่อนี้อาจมีคนใช้อยู่)';
-    });
-
-    // เมื่อมีคนโทรเข้ามา -> ส่งเสียงเรียก + เด้งหน้าจอกดรับ
-    peer.on('call', call => {
-      incomingCall = call;
-      document.getElementById('callerName').innerText = call.peer;
-      document.getElementById('incomingBox').classList.remove('hidden');
-      startRingtone();
-    });
+  function startScan() {
+    html5QrCode = new Html5Qrcode("reader");
+    html5QrCode.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 200, height: 200 } },
+      decodedText => {
+        stopScan();
+        let targetId = decodedText;
+        try {
+          const u = new URL(decodedText);
+          if (u.searchParams.has('call')) targetId = u.searchParams.get('call');
+        } catch (e) {}
+        connectToPeer(targetId);
+      },
+      () => {}
+    ).catch(err => alert('เปิดกล้องสแกนไม่ได้: ' + err));
   }
 
-  // 2. กดโทรเรียกปลายทาง
-  async function callTarget() {
-    const targetId = document.getElementById('targetIdInput').value.trim().toLowerCase();
-    if (!peer || !targetId) return alert('กรุณาเปิดใช้งาน ID ตัวเองและกรอก ID ปลายทางก่อน');
-
-    await ensureMedia();
-    document.getElementById('status').innerText = 'กำลังเรียกสายไปที่ ' + targetId + '...';
-
-    currentCall = peer.call(targetId, localStream);
-    currentCall.on('stream', remoteStream => {
-      document.getElementById('remoteVideo').srcObject = remoteStream;
-      document.getElementById('status').innerText = 'กำลังสนทนากับ ' + targetId;
-    });
-    currentCall.on('close', () => {
-      document.getElementById('status').innerText = 'วางสายแล้ว';
-      document.getElementById('remoteVideo').srcObject = null;
-    });
+  function stopScan() {
+    if (html5QrCode) html5QrCode.stop().then(() => html5QrCode.clear()).catch(() => {});
   }
 
-  // 3. กดรับสาย
-  async function answerCall() {
-    stopRingtone();
-    document.getElementById('incomingBox').classList.add('hidden');
-    if (!incomingCall) return;
-
-    await ensureMedia();
-    currentCall = incomingCall;
-    currentCall.answer(localStream);
-    currentCall.on('stream', remoteStream => {
-      document.getElementById('remoteVideo').srcObject = remoteStream;
-      document.getElementById('status').innerText = 'กำลังสนทนากับ ' + currentCall.peer;
-    });
-    currentCall.on('close', () => {
-      document.getElementById('status').innerText = 'วางสายแล้ว';
-      document.getElementById('remoteVideo').srcObject = null;
-    });
-    incomingCall = null;
-  }
-
-  // 4. ปฏิเสธสายเข้า
-  function rejectCall() {
-    stopRingtone();
-    document.getElementById('incomingBox').classList.add('hidden');
-    if (incomingCall) {
-      incomingCall.close();
-      incomingCall = null;
+  function connectToPeer(targetId) {
+    setStatus('กำลังเชื่อมต่อ...');
+    currentConn = peer.connect(targetId);
+    setupChatEvents(currentConn);
+    if (localStream) {
+      const call = peer.call(targetId, localStream);
+      call.on('stream', remoteStream => {
+        document.getElementById('remoteVideo').srcObject = remoteStream;
+        onConnected();
+      });
     }
   }
 
-  // 5. วางสายที่คุยอยู่
-  function hangUp() {
-    stopRingtone();
-    if (currentCall) {
-      currentCall.close();
-      currentCall = null;
-    }
-    document.getElementById('remoteVideo').srcObject = null;
-    document.getElementById('status').innerText = 'วางสายแล้ว';
+  function setupChatEvents(conn) {
+    conn.on('open', () => {
+      addLog('ระบบ', 'เชื่อมต่อแชทสำเร็จ');
+      onConnected();
+    });
+    conn.on('data', data => addLog('อีกฝั่ง', data));
   }
+
+  function sendChat() {
+    const input = document.getElementById('msgInput');
+    const msg = input.value.trim();
+    if (!msg || !currentConn) return;
+    currentConn.send(msg);
+    addLog('ฉัน', msg);
+    input.value = '';
+  }
+
+  function addLog(sender, text) {
+    const log = document.getElementById('chatLog');
+    log.innerHTML += `<div><b>${sender}:</b> ${text}</div>`;
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // ลากย้ายกล้องตัวเอง
+  const lw = document.getElementById('localWrap');
+  let drag = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  lw.addEventListener('pointerdown', e => {
+    drag = true; sx = e.clientX - ox; sy = e.clientY - oy; lw.setPointerCapture(e.pointerId);
+  });
+  lw.addEventListener('pointermove', e => {
+    if (!drag) return;
+    ox = e.clientX - sx; oy = e.clientY - sy;
+    lw.style.transform = `translate(${ox}px, ${oy}px)`;
+  });
+  lw.addEventListener('pointerup', () => drag = false);
 </script>
 </body>
 </html>
